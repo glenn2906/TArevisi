@@ -1,0 +1,13 @@
+Test Accuracy: 0.9967 (99.67%)
+
+Classification Report:
+============================================================
+                precision    recall  f1-score   support
+
+    Normal (0)     1.0000    0.9989    0.9994       899
+Peringatan (1)     0.9894    0.9973    0.9934       375
+    Bahaya (2)     0.9955    0.9867    0.9911       225
+
+      accuracy                         0.9967      1499
+     macro avg     0.9950    0.9943    0.9946      1499
+  weighted avg     0.9967    0.9967    0.9967      1499

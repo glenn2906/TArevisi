@@ -1,0 +1,30 @@
+{
+  "window_size": 10,
+  "n_features": 8,
+  "n_classes": 3,
+  "feature_columns": [
+    "Turbidity_In",
+    "pH_In",
+    "TDS_In",
+    "Temp_In",
+    "Turbidity_Out",
+    "pH_Out",
+    "TDS_Out",
+    "Temp_Out"
+  ],
+  "input_shape": [
+    10,
+    8
+  ],
+  "train_samples": 6993,
+  "val_samples": 1499,
+  "test_samples": 1499,
+  "total_samples": 9991,
+  "normalization": "MinMaxScaler(0, 1)",
+  "label_strategy": "last_timestep_in_window",
+  "class_mapping": {
+    "0": "Normal",
+    "1": "Peringatan (Fouling)",
+    "2": "Bahaya (Pelanggaran Mutu)"
+  }
+}
