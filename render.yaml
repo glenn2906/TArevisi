@@ -1,0 +1,49 @@
+services:
+  - type: web
+    name: aquaguard-ews-backend
+    runtime: docker
+    dockerfilePath: ./Dockerfile.backend
+    plan: free
+    region: singapore
+    healthCheckPath: /api/health
+    envVars:
+      - key: DB_HOST
+        sync: false
+      - key: DB_PORT
+        sync: false
+      - key: DB_USER
+        sync: false
+      - key: DB_PASSWORD
+        sync: false
+      - key: DB_NAME
+        sync: false
+      - key: DB_SSL
+        value: "true"
+      - key: JWT_SECRET
+        sync: false
+      - key: JWT_ALGORITHM
+        value: HS256
+      - key: JWT_EXPIRE_HOURS
+        value: "8"
+      - key: MQTT_BROKER
+        sync: false
+      - key: MQTT_PORT
+        value: "8883"
+      - key: MQTT_USER
+        sync: false
+      - key: MQTT_PASSWORD
+        sync: false
+      - key: MQTT_USE_TLS
+        value: "true"
+      - key: MQTT_TOPIC_NODE1
+        value: aquaguard/sensor/node1
+      - key: MQTT_TOPIC_NODE2
+        value: aquaguard/sensor/node2
+      - key: WA_ENABLED
+        value: "true"
+      - key: WA_GATEWAY
+        value: telegram
+      - key: WA_API_TOKEN
+        sync: false
+      - key: WA_ADMIN_PHONE
+        sync: false

@@ -1,13 +1,13 @@
 numpy
 pandas
 scikit-learn
-matplotlib
-seaborn
 joblib
-tensorflow
+# Gunakan tensorflow-cpu (lebih ringan ~200MB vs ~500MB tensorflow penuh)
+# karena Render free tier hanya 512MB RAM
+tensorflow-cpu
 keras
 fastapi
-uvicorn
+uvicorn[standard]
 websockets
 pydantic
 paho-mqtt
@@ -17,3 +17,4 @@ passlib[bcrypt]
 python-multipart
 APScheduler
 python-dotenv
+requests
