@@ -16,7 +16,10 @@ def get_pool():
     """Inisialisasi dan return connection pool MySQL (singleton)."""
     global _pool
     if _pool is None:
-        _pool = pooling.MySQLConnectionPool(
+        # TiDB Cloud Serverless memerlukan SSL=True
+        use_ssl = os.getenv("DB_SSL", "false").lower() in ("true", "1", "yes")
+
+        pool_kwargs = dict(
             pool_name="smartwater_pool",
             pool_size=5,
             host=os.getenv("DB_HOST", "localhost"),
@@ -28,11 +31,17 @@ def get_pool():
             charset="utf8mb4",
             use_pure=True,
         )
+
+        if use_ssl:
+            pool_kwargs["ssl_disabled"] = False
+
+        _pool = pooling.MySQLConnectionPool(**pool_kwargs)
         logger.info(
-            "MySQL pool dibuat → %s:%s/%s",
+            "MySQL pool dibuat → %s:%s/%s (SSL=%s)",
             os.getenv("DB_HOST", "localhost"),
             os.getenv("DB_PORT", 3306),
             os.getenv("DB_NAME", "smartwater_ews"),
+            use_ssl,
         )
     return _pool
 

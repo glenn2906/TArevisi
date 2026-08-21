@@ -25,9 +25,11 @@ def get_readings(
     offset: int = Query(0, ge=0),
     source: str = Query(None),
     status: int = Query(None),
+    start_date: str = Query(None, description="Format YYYY-MM-DD"),
+    end_date: str = Query(None, description="Format YYYY-MM-DD"),
     _: dict = protect,
 ):
-    """Daftar semua pembacaan sensor dengan pagination & filter."""
+    """Daftar semua pembacaan sensor dengan pagination & filter rentang tanggal."""
     where_clauses = ["1=1"]
     params = []
 
@@ -37,6 +39,12 @@ def get_readings(
     if status is not None:
         where_clauses.append("status_code = %s")
         params.append(status)
+    if start_date:
+        where_clauses.append("created_at >= %s")
+        params.append(f"{start_date.strip()[:10]} 00:00:00")
+    if end_date:
+        where_clauses.append("created_at <= %s")
+        params.append(f"{end_date.strip()[:10]} 23:59:59")
 
     where_sql = " AND ".join(where_clauses)
 

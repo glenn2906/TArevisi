@@ -2,6 +2,8 @@
 .env
 *.env
 .env.*
+# Boleh di-commit: template env (tidak ada rahasia)
+!.env.example
 
 # Python
 __pycache__/
@@ -11,6 +13,7 @@ __pycache__/
 .Python
 env/
 venv/
+.venv/
 ENV/
 env.bak/
 venv.bak/

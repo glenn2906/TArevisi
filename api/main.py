@@ -42,7 +42,7 @@ import json
 import asyncio
 import logging
 import threading
-from typing import List, Set
+from typing import List, Set, Optional
 from contextlib import asynccontextmanager
 
 # Load environment variables SEBELUM import apapun yang butuh env
@@ -69,11 +69,12 @@ from api.schemas import (
 )
 from api.predictor import ROFoulingPredictor
 
-# Tambahan untuk MySQL persistence + JWT auth
+# Tambahan untuk MySQL persistence + JWT auth + Notifikasi WhatsApp
 from api.database import execute
 from api.auth import (
     hash_password, verify_password, create_token, get_current_admin,
 )
+from api.notification import send_whatsapp_async, send_whatsapp_alert
 
 # ============================================================================
 # KONFIGURASI
@@ -394,6 +395,15 @@ def _on_mqtt_message(client, userdata, msg):
                     "rejection_rate": result.rejection_rate,
                     "pesan_diagnosa": result.pesan_diagnosa,
                 }
+
+                # Kirim Notifikasi WhatsApp Otomatis ke Admin jika terdeteksi Peringatan (1) atau Tidak Layak Minum (2)
+                send_whatsapp_async(
+                    status_code=result.status_code,
+                    status_name=result.status_name,
+                    sensor_data=data,
+                    pesan_diagnosa=result.pesan_diagnosa,
+                    node_name="Node Sensor 2 (Outlet)"
+                )
             except Exception as e:
                 logger.warning("[MQTT] Prediksi/simpan DB gagal: %s", e)
 
@@ -471,9 +481,14 @@ async def lifespan(app: FastAPI):
     from api.olap_etl import start_etl_scheduler
     etl_scheduler = start_etl_scheduler()
 
+    # Start Telegram Interactive Bot Service (untuk monitoring 2 arah & tombol chat)
+    from api.telegram_bot import start_telegram_bot_service, stop_telegram_bot_service
+    start_telegram_bot_service()
+
     yield  # Aplikasi berjalan
 
     # Shutdown
+    stop_telegram_bot_service()
     if etl_scheduler:
         etl_scheduler.shutdown(wait=False)
     if mqtt_client:
@@ -665,45 +680,118 @@ async def get_latest_reading():
 
 # --- Public History Endpoint ---
 @app.get("/api/history", tags=["Prediction"])
-async def get_public_history(limit: int = Query(100, le=500), node_id: str = Query("all")):
+async def get_public_history(
+    limit: int = Query(100, le=1000),
+    node_id: str = Query("all"),
+    start_date: Optional[str] = Query(None, description="Tanggal mulai (YYYY-MM-DD)"),
+    end_date: Optional[str] = Query(None, description="Tanggal akhir (YYYY-MM-DD)"),
+    status: Optional[int] = Query(None, description="Filter status_code: 0, 1, 2")
+):
     """
-    Daftar histori pembacaan sensor terbaru dari DB untuk Halaman Histori.
+    Daftar histori pembacaan sensor dari DB dengan filter Node, Rentang Tanggal, dan Status.
     node_id: 'all' | 'node1' | 'node2'
+    start_date / end_date: format YYYY-MM-DD
     """
     try:
         if node_id in ("node1", "node2"):
+            where_clauses = ["r.node_id = %s"]
+            params = [node_id]
+
+            if start_date:
+                clean_start = start_date.strip()[:10]
+                where_clauses.append("r.created_at >= %s")
+                params.append(f"{clean_start} 00:00:00")
+            if end_date:
+                clean_end = end_date.strip()[:10]
+                where_clauses.append("r.created_at <= %s")
+                params.append(f"{clean_end} 23:59:59")
+
+            where_sql = " AND ".join(where_clauses)
+            params.append(limit)
+
             rows = execute(
-                """
+                f"""
                 SELECT r.id, r.node_id, n.node_name, r.created_at,
                        r.turbidity, r.ph, r.tds, r.temp,
                        r.mangan, r.besi, r.nitrat, r.ecoli, r.coliform
                 FROM node_readings r
                 JOIN nodes n ON r.node_id = n.node_id
-                WHERE r.node_id = %s
+                WHERE {where_sql}
                 ORDER BY r.id DESC LIMIT %s
                 """,
-                (node_id, limit),
+                tuple(params),
                 fetch=True
             )
-            return {"data": rows, "node_filter": node_id}
+            return {"data": rows, "node_filter": node_id, "start_date": start_date, "end_date": end_date}
         else:
+            where_clauses = ["1=1"]
+            params = []
+
+            if status is not None:
+                where_clauses.append("status_code = %s")
+                params.append(status)
+
+            if start_date:
+                clean_start = start_date.strip()[:10]
+                where_clauses.append("created_at >= %s")
+                params.append(f"{clean_start} 00:00:00")
+            if end_date:
+                clean_end = end_date.strip()[:10]
+                where_clauses.append("created_at <= %s")
+                params.append(f"{clean_end} 23:59:59")
+
+            where_sql = " AND ".join(where_clauses)
+            params.append(limit)
+
             rows = execute(
-                """
+                f"""
                 SELECT id, source, created_at, status_code, status_name, confidence,
                        method, rejection_rate, fuzzy_score, pesan_diagnosa,
                        turbidity_in, ph_in, tds_in, temp_in,
                        turbidity_out, ph_out, tds_out, temp_out,
                        mangan, besi, nitrat, ecoli, coliform
                 FROM sensor_readings
+                WHERE {where_sql}
                 ORDER BY id DESC LIMIT %s
                 """,
-                (limit,),
+                tuple(params),
                 fetch=True
             )
-            return {"data": rows, "node_filter": "all"}
+            return {"data": rows, "node_filter": "all", "start_date": start_date, "end_date": end_date}
     except Exception as e:
         logger.error("Error fetching history: %s", e)
-        return {"data": [], "node_filter": node_id}
+        return {"data": [], "node_filter": node_id, "error": str(e)}
+
+
+# --- WhatsApp Test Endpoint ---
+@app.post("/api/whatsapp/test", tags=["Notification"])
+async def test_whatsapp(
+    phone: Optional[str] = Query(None, description="Nomor WA tujuan custom (opsional)"),
+    status_code: int = Query(2, description="Simulasi status (1=Peringatan, 2=Tidak Layak Minum)"),
+):
+    """Endpoint uji coba kirim pesan notifikasi WhatsApp ke Admin."""
+    status_name = "Tidak Layak Minum (Simulasi)" if status_code == 2 else "Peringatan (Simulasi)"
+    dummy_sensor = {
+        "Turbidity_Out": 4.85,
+        "pH_Out": 5.70,
+        "TDS_Out": 350.0,
+        "Temp_Out": 28.5
+    }
+    diagnosa = "Uji coba pengiriman alert WhatsApp dari EWS Kualitas Air Minum. Sistem mendeteksi parameter outlet melampaui ambang batas."
+    success = send_whatsapp_alert(
+        status_code=status_code,
+        status_name=status_name,
+        sensor_data=dummy_sensor,
+        pesan_diagnosa=diagnosa,
+        node_name="Node Sensor 2 (Outlet) - Uji Coba",
+        force=True
+    )
+    return {
+        "success": success,
+        "message": "Pesan WhatsApp berhasil dikirim ke nomor admin!" if success else "Gagal mengirim pesan WhatsApp. Pastikan WA_API_TOKEN dan WA_ADMIN_PHONE sudah diisi dengan benar di file .env.",
+        "status_code": status_code,
+        "status_name": status_name
+    }
 
 
 
@@ -766,13 +854,23 @@ async def predict_single(reading: SensorReading):
     try:
         result = predictor.predict(reading)
 
-        # ── TAMBAHAN: simpan ke DB dengan source='manual' ──
+        # ── TAMBAHAN: simpan ke DB dengan source='manual' + Notifikasi Otomatis ──
         try:
             sensor_dict = reading.model_dump()
             sensor_dict["_server_ts"] = time.time()
             save_reading_to_db(sensor_dict, result, source="manual")
+
+            # Kirim Notifikasi WhatsApp Otomatis ke Admin jika status Peringatan (1) atau Tidak Layak Minum (2)
+            if result.status_code in (1, 2):
+                send_whatsapp_async(
+                    status_code=result.status_code,
+                    status_name=result.status_name,
+                    sensor_data=sensor_dict,
+                    pesan_diagnosa=result.pesan_diagnosa,
+                    node_name="Node Sensor 2 (Outlet)"
+                )
         except Exception as db_err:
-            logger.warning("[DB] Manual predict tidak tersimpan: %s", db_err)
+            logger.warning("[DB] Manual predict error saat simpan/notif: %s", db_err)
         # ── AKHIR TAMBAHAN ──
 
         return result
